@@ -38,6 +38,7 @@ typedef struct {
     short fakewhich;      /**< Flags to deliver immediately */
     lcb_ioE_callback ucb; /**< User defined callback */
     int entered;          /**< Whether we are inside a handler */
+    int destroyed;        /**< Essl_dtor() ran while entered; free on the last exit */
     int closed;
     lcb_socket_t fd; /**< Socket descriptor */
     lcbio_pTIMER as_fake;
@@ -61,6 +62,23 @@ static int maybe_error(lcbio_ESSL *es, int rv)
 }
 
 static void event_handler(lcb_socket_t, short, void *);
+
+/* Every handler that calls the user callback leaves through here. The callback
+ * may drop the last reference to the table, in which case Essl_dtor() has
+ * freed the SSL object and released the parent table. Returns non-zero when
+ * that happened: es must not be touched again, and is freed by the outermost
+ * exit. */
+static int leave_handler(lcbio_ESSL *es)
+{
+    es->entered--;
+    if (!es->destroyed) {
+        return 0;
+    }
+    if (es->entered == 0) {
+        free(es);
+    }
+    return 1;
+}
 
 #define SCHEDULE_PENDING_SAFE(es)                                                                                      \
     if (!(es)->entered) {                                                                                              \
@@ -226,7 +244,7 @@ static void event_handler(lcb_socket_t fd, short which, void *arg)
         if (es->requested && es->ucb) {
             es->ucb(fd, es->requested, es->arg);
         }
-        es->entered--;
+        leave_handler(es);
         return;
     }
 
@@ -242,17 +260,10 @@ static void event_handler(lcb_socket_t fd, short which, void *arg)
         es->ucb(fd, u_which & es->requested, es->arg);
     }
 
-    /* socket closed. Don't reschedule */
-    if (es->fd == -1) {
-        es->entered--;
-        if (es->entered == 0) {
-            /* everything else has been deallocated already in Essl_dtor() */
-            free(es);
-        }
+    if (leave_handler(es) || es->fd == -1) {
+        /* destroyed, or closed: nothing to reschedule */
         return;
     }
-
-    es->entered--;
     schedule_pending(es);
 }
 
@@ -270,7 +281,9 @@ static void fake_signal(void *arg)
     if (which && es->ucb) {
         es->ucb(es->fd, which, es->arg);
     }
-    es->entered--;
+    if (leave_handler(es) || es->fd == -1) {
+        return;
+    }
     schedule_pending(es);
 }
 
@@ -373,7 +386,8 @@ static void Essl_dtor(void *arg)
     lcbio_timer_destroy(es->as_fake);
     iotssl_destroy_common((lcbio_XSSL *)es);
     if (es->entered) {
-        /* defer free while inside the handler */
+        /* the outermost handler frees es in leave_handler() */
+        es->destroyed = 1;
         return;
     }
     free(es);

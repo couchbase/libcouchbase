@@ -94,6 +94,91 @@ TEST_F(SSLTest, testBasic)
 
 namespace
 {
+/* The first read leaves the rest of the payload decrypted inside OpenSSL, so
+ * the TLS layer delivers the second read from its as_fake timer
+ * (fake_signal()) rather than from a socket event. Closing the context there
+ * drops the last socket reference while that handler is still running. */
+class CloseOnSecondRead : public IOActions
+{
+  public:
+    void onRead(ESocket *s, size_t nr) override
+    {
+        IOActions::onRead(s, nr);
+        if (++reads == 1) {
+            s->reqrd(1);
+            s->schedule();
+            return;
+        }
+        s->close();
+        s->parent->stop();
+    }
+
+    int reads{0};
+};
+
+/* Keeps the loop's break timer armed: the iocp loop asserts when I/O is
+ * pending and no timer is. */
+class SecondReadBreakCondition : public BreakCondition
+{
+  public:
+    explicit SecondReadBreakCondition(const CloseOnSecondRead &a) : actions(a) {}
+
+  protected:
+    bool shouldBreakImpl() override
+    {
+        return actions.reads >= 2;
+    }
+
+  private:
+    const CloseOnSecondRead &actions;
+};
+} // namespace
+
+/**
+ * Catches fake_signal() touching the SSL object after a callback it invoked
+ * released the socket. AddressSanitizer reports the use-after-free; without
+ * it the read of freed memory may go unnoticed.
+ */
+TEST_F(SSLTest, closeFromBufferedReadCallback)
+{
+    loop->settings->read_chunk_size = 1;
+
+    ESocket sock;
+    loop->connect(&sock);
+    ASSERT_FALSE(sock.sock == nullptr);
+    ASSERT_EQ(1, sock.sock->refcount);
+
+    // Completes the handshake, which runs on this loop.
+    RecvFuture rf(1);
+    FutureBreakCondition wbc(&rf);
+    sock.conn->setRecv(&rf);
+    sock.put("x");
+    sock.schedule();
+    loop->setBreakCondition(&wbc);
+    loop->start();
+    rf.wait();
+    ASSERT_TRUE(rf.isOk());
+    loop->setBreakCondition(nullptr);
+
+    CloseOnSecondRead actions;
+    sock.setActions(&actions);
+
+    // Several TLS records (16 KiB each), all sent before the first read, so
+    // one recv burst moves every record into OpenSSL.
+    SendFuture sf(std::string(3 * 16384, 'x'));
+    sock.conn->setSend(&sf);
+    sf.wait();
+
+    SecondReadBreakCondition bc(actions);
+    sock.reqrd(1);
+    sock.schedule();
+    loop->setBreakCondition(&bc);
+    loop->start();
+    ASSERT_EQ(2, actions.reads);
+}
+
+namespace
+{
 /* lcbio_ssl_new() reads the variable with getenv(), so the CRT's own copy of
  * the environment is what has to change. SetEnvironmentVariable() updates the
  * Win32 block and leaves that copy alone, which is why the other tests here
