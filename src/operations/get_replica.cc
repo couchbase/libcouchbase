@@ -462,9 +462,16 @@ static lcb_STATUS get_replica_schedule(lcb_INSTANCE *instance, std::shared_ptr<l
             pkt->flags |= MCREQ_F_REQEXT;
 
             mcreq_reserve_key(pl, pkt, sizeof(req.bytes) + ffextlen, &keybuf, cmd->collection().collection_id());
-            size_t nkey = pkt->kh_span.size - MCREQ_PKT_BASESIZE + pkt->extlen;
-            req.request.keylen = htons((uint16_t)nkey);
-            req.request.bodylen = htonl((uint32_t)nkey + framing_extras.size());
+            /* pkt->extlen covers the framing extras, nkey includes the encoded collection ID */
+            size_t nkey = pkt->kh_span.size - (MCREQ_PKT_BASESIZE + pkt->extlen);
+            if (framing_extras.empty()) {
+                req.request.keylen = htons(static_cast<std::uint16_t>(nkey));
+            } else {
+                /* alternative encoding: framing extras length and key length are one byte each
+                 * (same layout as written by mcreq_basic_packet) */
+                req.request.keylen = static_cast<std::uint16_t>(((0xff & nkey) << 8U) | ffextlen);
+            }
+            req.request.bodylen = htonl(static_cast<std::uint32_t>(nkey + framing_extras.size()));
             req.request.opaque = pkt->opaque;
             rck->remaining++;
             mcreq_write_hdr(pkt, &req);
@@ -482,6 +489,9 @@ static lcb_STATUS get_replica_schedule(lcb_INSTANCE *instance, std::shared_ptr<l
                 delete rck;
                 return err;
             }
+            /* mcreq_basic_packet doesn't set the body length, and req may still hold the value from a
+             * replica packet built above */
+            req.request.bodylen = htonl(ffextlen + mcreq_get_key_size(&req));
             req.request.opaque = pkt->opaque;
             pkt->u_rdata.exdata = rck;
             pkt->flags |= MCREQ_F_REQEXT;
