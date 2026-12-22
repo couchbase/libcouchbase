@@ -318,7 +318,7 @@ class MemcachedResponse
     uint16_t keylen() const
     {
         if (res.response.magic == PROTOCOL_BINARY_ARES) {
-            return (res.response.keylen >> 8) & 0xff;
+            return protocol_binary_response_get_alt_keylen(&res);
         } else {
             return ntohs(res.response.keylen);
         }
@@ -338,7 +338,7 @@ class MemcachedResponse
     uint8_t ffextlen() const
     {
         if (res.response.magic == PROTOCOL_BINARY_ARES) {
-            return res.response.keylen & 0xff;
+            return protocol_binary_response_get_alt_ffextlen(&res);
         } else {
             return 0;
         }

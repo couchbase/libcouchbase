@@ -467,9 +467,8 @@ static lcb_STATUS get_replica_schedule(lcb_INSTANCE *instance, std::shared_ptr<l
             if (framing_extras.empty()) {
                 req.request.keylen = htons(static_cast<std::uint16_t>(nkey));
             } else {
-                /* alternative encoding: framing extras length and key length are one byte each
-                 * (same layout as written by mcreq_basic_packet) */
-                req.request.keylen = static_cast<std::uint16_t>(((0xff & nkey) << 8U) | ffextlen);
+                /* alternative encoding: framing extras length and key length are one byte each */
+                protocol_binary_request_set_alt_lengths(&req, ffextlen, static_cast<std::uint8_t>(nkey));
             }
             req.request.bodylen = htonl(static_cast<std::uint32_t>(nkey + framing_extras.size()));
             req.request.opaque = pkt->opaque;

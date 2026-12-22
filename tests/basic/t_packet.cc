@@ -10,6 +10,10 @@
 #include <gtest/gtest.h>
 #include "packetutils.h"
 
+#include <cstdint>
+#include <string>
+#include <vector>
+
 class Packet : public ::testing::Test
 {
 };
@@ -420,4 +424,66 @@ TEST_F(Packet, testLengthFieldsAreCheckedAgainstTheBody)
     ASSERT_FALSE(lengths_consistent(PROTOCOL_BINARY_RES, 8, 0, 0, 0));
     ASSERT_FALSE(lengths_consistent(PROTOCOL_BINARY_ARES, 0, 8, 0, 0));
     ASSERT_FALSE(lengths_consistent(PROTOCOL_BINARY_RES, 0, 0, 8, 4));
+}
+
+/*
+ * The alternative encoding stores the framing extras length in byte 2 and
+ * the key length in byte 3 of the header. Verify the layout explicitly so
+ * the test fails if the accessors depend on the host byte order.
+ */
+TEST_F(Packet, testAltEncodingRequestLengths)
+{
+    protocol_binary_request_header hdr;
+    memset(&hdr, 0, sizeof(hdr));
+    hdr.request.magic = PROTOCOL_BINARY_AREQ;
+    protocol_binary_request_set_alt_lengths(&hdr, 3, 10);
+
+    ASSERT_EQ(3, hdr.bytes[2]);
+    ASSERT_EQ(10, hdr.bytes[3]);
+    ASSERT_EQ(3, protocol_binary_request_get_alt_ffextlen(&hdr));
+    ASSERT_EQ(10, protocol_binary_request_get_alt_keylen(&hdr));
+}
+
+TEST_F(Packet, testParseAltResponse)
+{
+    const std::string key = "abc";
+    const std::string value = "value";
+    /* Server recv->send duration frame info: id 0, length 2 */
+    const std::vector<std::uint8_t> ffext = {0x02, 0x00, 0x10};
+
+    std::vector<std::uint8_t> packet(24);
+    packet[0] = PROTOCOL_BINARY_ARES;
+    packet[1] = PROTOCOL_BINARY_CMD_GET;
+    packet[2] = static_cast<std::uint8_t>(ffext.size());
+    packet[3] = static_cast<std::uint8_t>(key.size());
+    const auto bodylen = static_cast<std::uint32_t>(ffext.size() + key.size() + value.size());
+    packet[8] = static_cast<std::uint8_t>(bodylen >> 24U);
+    packet[9] = static_cast<std::uint8_t>(bodylen >> 16U);
+    packet[10] = static_cast<std::uint8_t>(bodylen >> 8U);
+    packet[11] = static_cast<std::uint8_t>(bodylen);
+    /* CAS in network byte order */
+    for (std::size_t ii = 0; ii < 8; ++ii) {
+        packet[16 + ii] = static_cast<std::uint8_t>(ii + 1);
+    }
+    packet.insert(packet.end(), ffext.begin(), ffext.end());
+    packet.insert(packet.end(), key.begin(), key.end());
+    packet.insert(packet.end(), value.begin(), value.end());
+
+    rdb_IOROPE ior;
+    rdb_init(&ior, rdb_libcalloc_new());
+    rdb_copywrite(&ior, packet.data(), static_cast<unsigned>(packet.size()));
+
+    lcb::MemcachedResponse pi;
+    unsigned wanted;
+    ASSERT_TRUE(pi.load(&ior, &wanted));
+    ASSERT_EQ(ffext.size(), pi.ffextlen());
+    ASSERT_EQ(key.size(), pi.keylen());
+    ASSERT_EQ(key, std::string(pi.key(), pi.keylen()));
+    ASSERT_EQ(value.size(), pi.vallen());
+    ASSERT_EQ(value, std::string(pi.value(), pi.vallen()));
+    ASSERT_EQ(0x0102030405060708ULL, pi.cas());
+    ASSERT_NE(0U, pi.duration());
+
+    pi.release(&ior);
+    rdb_cleanup(&ior);
 }

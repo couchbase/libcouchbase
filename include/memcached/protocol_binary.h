@@ -47,6 +47,7 @@
 #else
 #include <stdint.h>
 #endif
+#include <string.h>
 
 /**
  * \addtogroup Protocol
@@ -458,6 +459,52 @@ typedef union {
     } response;
     uint8_t bytes[24];
 } protocol_binary_response_header;
+
+/*
+ * The alternative encoding (magic PROTOCOL_BINARY_AREQ / PROTOCOL_BINARY_ARES)
+ * splits the 16 bit key length field in two: byte 2 of the header holds the
+ * length of the flexible framing extras and byte 3 holds the key length.
+ *
+ * Access the two bytes individually (rather than shifting and masking the
+ * 16 bit field in host byte order) so that the result is the same on little-
+ * and big-endian hosts.
+ */
+static inline void protocol_binary_request_set_alt_lengths(protocol_binary_request_header *hdr, uint8_t ffextlen,
+                                                           uint8_t keylen)
+{
+    uint8_t lengths[2];
+    lengths[0] = ffextlen;
+    lengths[1] = keylen;
+    memcpy(&hdr->request.keylen, lengths, sizeof(lengths));
+}
+
+static inline uint8_t protocol_binary_request_get_alt_ffextlen(const protocol_binary_request_header *hdr)
+{
+    uint8_t lengths[2];
+    memcpy(lengths, &hdr->request.keylen, sizeof(lengths));
+    return lengths[0];
+}
+
+static inline uint8_t protocol_binary_request_get_alt_keylen(const protocol_binary_request_header *hdr)
+{
+    uint8_t lengths[2];
+    memcpy(lengths, &hdr->request.keylen, sizeof(lengths));
+    return lengths[1];
+}
+
+static inline uint8_t protocol_binary_response_get_alt_ffextlen(const protocol_binary_response_header *hdr)
+{
+    uint8_t lengths[2];
+    memcpy(lengths, &hdr->response.keylen, sizeof(lengths));
+    return lengths[0];
+}
+
+static inline uint8_t protocol_binary_response_get_alt_keylen(const protocol_binary_response_header *hdr)
+{
+    uint8_t lengths[2];
+    memcpy(lengths, &hdr->response.keylen, sizeof(lengths));
+    return lengths[1];
+}
 
 /**
  * Definition of a request-packet containing no extras

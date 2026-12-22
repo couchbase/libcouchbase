@@ -272,8 +272,8 @@ static mc_PACKET *check_collection_id(mc_PIPELINE *pipeline, mc_PACKET *packet)
     uint8_t flexible_extras_length = 0;
 
     if (request.request.magic == PROTOCOL_BINARY_AREQ) {
-        flexible_extras_length = request.request.keylen & 0xff;
-        key_length = request.request.keylen >> 8;
+        flexible_extras_length = protocol_binary_request_get_alt_ffextlen(&request);
+        key_length = protocol_binary_request_get_alt_keylen(&request);
     } else {
         key_length = ntohs(request.request.keylen);
     }
@@ -309,7 +309,8 @@ static mc_PACKET *check_collection_id(mc_PIPELINE *pipeline, mc_PACKET *packet)
                     request.request.bodylen = htonl(ntohl(request.request.bodylen) - collection_id_length);
                     uint16_t new_key_length = key_length - collection_id_length;
                     if (request.request.magic == PROTOCOL_BINARY_AREQ) {
-                        request.request.keylen = (new_key_length << 8U) | (flexible_extras_length & 0xffU);
+                        protocol_binary_request_set_alt_lengths(&request, flexible_extras_length,
+                                                                (uint8_t)new_key_length);
                     } else {
                         request.request.keylen = htons(new_key_length);
                     }
@@ -523,8 +524,8 @@ mc_PACKET *mcreq_renew_packet(const mc_PACKET *src)
                 uint16_t keylen;
                 uint8_t ffext = 0;
                 if (hdr.request.magic == PROTOCOL_BINARY_AREQ) {
-                    ffext = hdr.request.keylen & 0xff;
-                    keylen = (hdr.request.keylen >> 8) & 0xff;
+                    ffext = protocol_binary_request_get_alt_ffextlen(&hdr);
+                    keylen = protocol_binary_request_get_alt_keylen(&hdr);
                 } else {
                     keylen = ntohs(hdr.request.keylen);
                 }
@@ -603,7 +604,7 @@ void mcreq_map_key(mc_CMDQUEUE *queue, const lcb_KEYBUF *key, unsigned nhdr, int
 uint16_t mcreq_get_key_size(protocol_binary_request_header *hdr)
 {
     if (hdr->request.magic == PROTOCOL_BINARY_AREQ) {
-        return (hdr->request.keylen >> 8) & 0xff;
+        return protocol_binary_request_get_alt_keylen(hdr);
     } else {
         return ntohs(hdr->request.keylen);
     }
@@ -646,7 +647,7 @@ lcb_STATUS mcreq_basic_packet(mc_CMDQUEUE *queue, const lcb_KEYBUF *key, uint32_
 
     if (ffextlen) {
         req->request.magic = PROTOCOL_BINARY_AREQ;
-        req->request.keylen = ((0xff & nkey) << 8) | ffextlen;
+        protocol_binary_request_set_alt_lengths(req, ffextlen, (uint8_t)nkey);
     } else {
         req->request.magic = PROTOCOL_BINARY_REQ;
         req->request.keylen = htons(nkey);
@@ -669,8 +670,8 @@ static void mcreq_set_cid_field(mc_PACKET *packet, uint32_t cid)
     uint16_t key_length = 0;
     uint8_t flexible_extras_length = 0;
     if (req.request.magic == PROTOCOL_BINARY_AREQ) {
-        flexible_extras_length = req.request.keylen & 0xff;
-        key_length = req.request.keylen >> 8;
+        flexible_extras_length = protocol_binary_request_get_alt_ffextlen(&req);
+        key_length = protocol_binary_request_get_alt_keylen(&req);
     } else {
         key_length = ntohs(req.request.keylen);
     }
@@ -693,7 +694,7 @@ static void mcreq_set_cid_field(mc_PACKET *packet, uint32_t cid)
     req.request.bodylen = htonl(ntohl(req.request.bodylen) + diff);
     size_t new_key_length = key_length + diff;
     if (req.request.magic == PROTOCOL_BINARY_AREQ) {
-        req.request.keylen = (new_key_length << 8) | (flexible_extras_length & 0xff);
+        protocol_binary_request_set_alt_lengths(&req, flexible_extras_length, (uint8_t)new_key_length);
     } else {
         req.request.keylen = htons(new_key_length);
     }
@@ -758,8 +759,8 @@ uint32_t mcreq_get_cid(lcb_INSTANCE *instance, const mc_PACKET *packet, int *cid
 
     memcpy(&req, kh, sizeof(req));
     if (req.request.magic == PROTOCOL_BINARY_AREQ) {
-        ffext = req.request.keylen & 0xff;
-        nk = req.request.keylen >> 8;
+        ffext = protocol_binary_request_get_alt_ffextlen(&req);
+        nk = protocol_binary_request_get_alt_keylen(&req);
     } else {
         nk = ntohs(req.request.keylen);
     }
@@ -788,8 +789,8 @@ void mcreq_get_key(const mc_PACKET *packet, const char **key, size_t *nkey)
 
     memcpy(&req, kh, sizeof(req));
     if (req.request.magic == PROTOCOL_BINARY_AREQ) {
-        ffext = req.request.keylen & 0xffu;
-        nk = req.request.keylen >> 8u;
+        ffext = protocol_binary_request_get_alt_ffextlen(&req);
+        nk = protocol_binary_request_get_alt_keylen(&req);
     } else {
         nk = ntohs(req.request.keylen);
     }
