@@ -19,6 +19,7 @@
 #define NOMINMAX
 #endif
 
+#include <cstring>
 #include <limits>
 
 #include "internal.h"
@@ -36,6 +37,26 @@ extern std::uint64_t lcb_byteswap64(std::uint64_t val)
         ret <<= 8;
         ret |= val & 0xff;
         val >>= 8;
+    }
+    return ret;
+}
+
+/**
+ * Convert a 64 bit value between host and network (big endian) byte order.
+ *
+ * The bytes of the value are interpreted in the order they're stored in
+ * memory, so the result is correct regardless of the byte order of the
+ * host (a byte swap on little endian hosts, and a no-op on big endian
+ * hosts). The conversion is its own inverse, so it works in both
+ * directions.
+ */
+extern std::uint64_t lcb_network_order64(std::uint64_t val)
+{
+    std::uint8_t bytes[sizeof(val)];
+    std::memcpy(bytes, &val, sizeof(val));
+    std::uint64_t ret = 0;
+    for (const auto byte : bytes) {
+        ret = (ret << 8U) | byte;
     }
     return ret;
 }

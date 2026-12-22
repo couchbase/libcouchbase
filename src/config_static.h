@@ -132,18 +132,21 @@
 #if defined(HAVE_HTONLL)
 #define lcb_htonll htonll
 #define lcb_ntohll ntohll
-#elif defined(WORDS_BIGENDIAN)
-#define lcb_ntohll(a) a
-#define lcb_htonll(a) a
 #else
-#define lcb_ntohll(a) lcb_byteswap64(a)
-#define lcb_htonll(a) lcb_byteswap64(a)
+/*
+ * The build doesn't detect the byte order of the target, so don't
+ * assume it's little endian (which would byte swap the values on a big
+ * endian host). lcb_network_order64 works on any host.
+ */
+#define lcb_ntohll(a) lcb_network_order64(a)
+#define lcb_htonll(a) lcb_network_order64(a)
 #endif /* HAVE_HTONLL */
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 extern uint64_t lcb_byteswap64(uint64_t val);
+extern uint64_t lcb_network_order64(uint64_t val);
 extern uint16_t lcb_byteswap16(uint16_t val);
 #ifdef __cplusplus
 }

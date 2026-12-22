@@ -487,3 +487,20 @@ TEST_F(Packet, testParseAltResponse)
     pi.release(&ior);
     rdb_cleanup(&ior);
 }
+
+TEST_F(Packet, testNetworkOrder64)
+{
+    const std::uint8_t wire[8] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08};
+    std::uint64_t raw;
+    memcpy(&raw, wire, sizeof(raw));
+
+    /* decoding the wire representation must give the same value on any host */
+    ASSERT_EQ(0x0102030405060708ULL, lcb_network_order64(raw));
+    ASSERT_EQ(0x0102030405060708ULL, lcb_ntohll(raw));
+
+    /* and encoding must produce the wire representation */
+    std::uint64_t encoded = lcb_network_order64(0x0102030405060708ULL);
+    ASSERT_EQ(0, memcmp(wire, &encoded, sizeof(encoded)));
+    encoded = lcb_htonll(0x0102030405060708ULL);
+    ASSERT_EQ(0, memcmp(wire, &encoded, sizeof(encoded)));
+}
