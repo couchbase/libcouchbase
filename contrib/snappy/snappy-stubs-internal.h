@@ -35,6 +35,15 @@
 #include "config.h"
 #endif
 
+// libcouchbase: the build doesn't run a configure check for the byte
+// order, so use the compiler's predefined macros to detect big endian
+// targets (otherwise snappy would read and write the little endian
+// stream format in host order on big endian hosts).
+#if !defined(SNAPPY_IS_BIG_ENDIAN) && defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) &&                      \
+    __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#define SNAPPY_IS_BIG_ENDIAN 1
+#endif
+
 #include <string>
 
 #include <assert.h>
